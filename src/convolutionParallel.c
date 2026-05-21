@@ -14,18 +14,19 @@ static void *threadConvolution(void *args) {
       double brightness = 0.0;
       for (int filterY = 0; filterY < targs->filter->height; filterY++) {
         for (int filterX = 0; filterX < targs->filter->width; filterX++) {
-          int imageX = (x - targs->filter->width / 2 + filterX + targs->width) %
-                       targs->width;
+          int imageX =
+              (x - (targs->filter->width / 2) + filterX + targs->width) %
+              targs->width;
           int imageY =
-              (y - targs->filter->height / 2 + filterY + targs->height) %
+              (y - (targs->filter->height / 2) + filterY + targs->height) %
               targs->height;
           brightness +=
-              targs->tmp[imageY * targs->stride + imageX] *
-              targs->filter->kernel[filterY * targs->filter->width + filterX];
+              targs->tmp[(imageY * targs->stride) + imageX] *
+              targs->filter->kernel[(filterY * targs->filter->width) + filterX];
         }
       }
-      targs->image[y * targs->stride + x] = (uint8_t)fmin(
-          fmax(targs->filter->factor * brightness + targs->filter->bias, 0),
+      targs->image[(y * targs->stride) + x] = (uint8_t)fmin(
+          fmax((targs->filter->factor * brightness) + targs->filter->bias, 0),
           255);
     }
   }
@@ -42,17 +43,19 @@ static void *threadConvolutionPixel(void *args) {
     double brightness = 0.0;
     for (int filterY = 0; filterY < targs->filter->height; filterY++) {
       for (int filterX = 0; filterX < targs->filter->width; filterX++) {
-        int imageX = (x - targs->filter->width / 2 + filterX + targs->width) %
+        int imageX = (x - (targs->filter->width / 2) + filterX + targs->width) %
                      targs->width;
-        int imageY = (y - targs->filter->height / 2 + filterY + targs->height) %
-                     targs->height;
+        int imageY =
+            (y - (targs->filter->height / 2) + filterY + targs->height) %
+            targs->height;
         brightness +=
-            targs->tmp[imageY * targs->stride + imageX] *
-            targs->filter->kernel[filterY * targs->filter->width + filterX];
+            targs->tmp[(imageY * targs->stride) + imageX] *
+            targs->filter->kernel[(filterY * targs->filter->width) + filterX];
       }
     }
-    targs->image[y * targs->stride + x] = (uint8_t)fmin(
-        fmax(targs->filter->factor * brightness + targs->filter->bias, 0), 255);
+    targs->image[(y * targs->stride) + x] = (uint8_t)fmin(
+        fmax((targs->filter->factor * brightness) + targs->filter->bias, 0),
+        255);
   }
   return NULL;
 }
@@ -67,11 +70,26 @@ void applyConvolutionParallel(struct BmpImage *image,
   uint32_t dataSize = (uint32_t)(stride * h);
 
   uint8_t *tmp = malloc(dataSize);
+  if (!tmp) {
+    return;
+  }
   memcpy(tmp, image->data, dataSize);
+
+  int blocksPerRow = (int)sqrt((double)numThreads);
+  if (type == block && blocksPerRow * blocksPerRow != numThreads) {
+    free(tmp);
+    return;
+  }
 
   atomic_int counter = 0;
   pthread_t *threads = malloc(numThreads * sizeof(pthread_t));
   struct ThreadArgs *targs = malloc(numThreads * sizeof(struct ThreadArgs));
+  if (!threads || !targs) {
+    free(threads);
+    free(targs);
+    free(tmp);
+    return;
+  }
 
   for (int i = 0; i < numThreads; i++) {
     targs[i].width = w;
@@ -93,7 +111,6 @@ void applyConvolutionParallel(struct BmpImage *image,
       targs[i].y_end = h;
       pthread_create(&threads[i], NULL, threadConvolution, &targs[i]);
     } else if (type == block) {
-      int blocksPerRow = (int)sqrt(numThreads);
       int blockX = i % blocksPerRow;
       int blockY = i / blocksPerRow;
       targs[i].x_start = blockX * (w / blocksPerRow);
@@ -103,7 +120,7 @@ void applyConvolutionParallel(struct BmpImage *image,
       targs[i].y_end =
           (blockY == blocksPerRow - 1) ? h : (blockY + 1) * (h / blocksPerRow);
       pthread_create(&threads[i], NULL, threadConvolution, &targs[i]);
-    } else if (type == pixel) {
+    } else {
       targs[i].counter = &counter;
       pthread_create(&threads[i], NULL, threadConvolutionPixel, &targs[i]);
     }
